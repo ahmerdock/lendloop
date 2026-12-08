@@ -1,0 +1,65 @@
+# Self-hosted n8n for LendLoop's workflow automation.
+#   docker compose up -d      then open http://localhost:5678
+#
+# Secrets are NOT in this file. They come from n8n/.env (git-ignored), created by
+# `npm run secrets:init`. See README "n8n setup".
+services:
+  n8n:
+    image: n8nio/n8n:3.5.4
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5678:5678" # bound to localhost only
+    env_file:
+      - ./n8n/.env
+    # Lets n8n reach a local Convex backend on the host (built in on Docker Desktop,
+    # needed on Linux).
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      - GENERIC_TIMEZONE=UTC
+      - TZ=UTC
+      - N8N_HOST=localhost
+      - N8N_PROTOCOL=http
+      - WEBHOOK_URL=http://localhost:5678/
+      - N8N_SECURE_COOKIE=false # local http only; use https + true in production
+      - N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS=true
+      - N8N_DIAGNOSTICS_ENABLED=false
+      - N8N_PERSONALIZATION_ENABLED=false
+      # Code nodes need Node's crypto module to compute HMAC signatures.
+      - NODE_FUNCTION_ALLOW_BUILTIN=crypto
+      # Workflows read LENDLOOP_HMAC_SECRET and CONVEX_SITE_URL via $env.
+      - N8N_BLOCK_ENV_ACCESS_IN_NODE=false
+      # Data minimisation: execution data (which contains names and emails) is pruned
+      # after 7 days instead of being kept forever.
+      - EXECUTIONS_DATA_PRUNE=true
+      - EXECUTIONS_DATA_MAX_AGE=168
+    volumes:
+      - n8n_data:/home/node/.n8n
+      - ./n8n/workflows:/workflows:ro
+
+  # ---- Optional: only needed when Convex runs in the cloud -------------------------
+  # Convex's servers cannot reach localhost, so for Convex -> n8n webhooks we open a
+  # temporary Cloudflare quick tunnel (no account needed). The tunnel points at a tiny
+  # Caddy gateway that only forwards POST /webhook/lendloop-loan-events; the n8n editor
+  # stays private.
+  #   docker compose --profile tunnel up -d
+  #   docker compose logs tunnel | grep trycloudflare.com
+  gateway:
+    image: caddy:2.10-alpine
+    profiles: ["tunnel"]
+    restart: unless-stopped
+    volumes:
+      - ./n8n/gateway/Caddyfile:/etc/caddy/Caddyfile:ro
+    depends_on:
+      - n8n
+
+  tunnel:
+    image: cloudflare/cloudflared:2025.11.1
+    profiles: ["tunnel"]
+    restart: unless-stopped
+    command: tunnel --no-autoupdate --url http://gateway:8080
+    depends_on:
+      - gateway
+
+volumes:
+  n8n_data:

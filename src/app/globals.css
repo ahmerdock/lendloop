@@ -1,26 +1,69 @@
 @import "tailwindcss";
 
+/* Dark mode follows a "dark" class on <html> (set by ThemeScript / ThemeToggle). */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* LendLoop palette: warm paper background, deep green for "go", clay for attention.
+   Colours are CSS variables so the dark theme only has to swap values. */
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --paper: #faf7f2;
+  --card: #ffffff;
+  --ink: #1f2421;
+  --muted: #5f6b64;
+  --line: #e7e1d7;
+  --brand: #1f6f4a;
+  --brand-dark: #17573a;
+  --brand-soft: #e3f1e8;
+  --clay: #b4532a;
+  --clay-soft: #fbe9df;
+  --amber-soft: #fdf3d7;
+  --amber-ink: #7a5a12;
+  --grey-soft: #efebe4;
+  --backdrop: rgb(31 36 33 / 0.45);
+  color-scheme: light;
+}
+
+.dark {
+  --paper: #141816;
+  --card: #1c211e;
+  --ink: #e9ece9;
+  --muted: #9aa59f;
+  --line: #2e3531;
+  --brand: #3f9c6d;
+  --brand-dark: #2f8459;
+  --brand-soft: #1d3a2b;
+  --clay: #e08a63;
+  --clay-soft: #3a2419;
+  --amber-soft: #3a3119;
+  --amber-ink: #f0cf7a;
+  --grey-soft: #2a302c;
+  --backdrop: rgb(0 0 0 / 0.6);
+  color-scheme: dark;
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
+  --color-paper: var(--paper);
+  --color-card: var(--card);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-brand: var(--brand);
+  --color-brand-dark: var(--brand-dark);
+  --color-brand-soft: var(--brand-soft);
+  --color-clay: var(--clay);
+  --color-clay-soft: var(--clay-soft);
+  --color-amber-soft: var(--amber-soft);
+  --color-amber-ink: var(--amber-ink);
+  --color-grey-soft: var(--grey-soft);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+body {
+  background: var(--paper);
+  color: var(--ink);
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+dialog::backdrop {
+  background: var(--backdrop);
 }

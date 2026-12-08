@@ -1,0 +1,19 @@
+# Public entry point used only with the "tunnel" profile.
+# Convex (in the cloud) must reach the n8n webhook on your machine. Instead of exposing
+# all of n8n (editor, REST API) through the tunnel, this gateway forwards exactly one
+# route, the signed loan-event webhook, and answers 404 to everything else.
+:8080 {
+	@loanEvents {
+		method POST
+		path /webhook/lendloop-loan-events
+	}
+	handle @loanEvents {
+		request_body {
+			max_size 64KB
+		}
+		reverse_proxy n8n:5678
+	}
+	handle {
+		respond 404
+	}
+}

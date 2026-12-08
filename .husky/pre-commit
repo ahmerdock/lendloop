@@ -1,0 +1,5 @@
+# Formats and lint-fixes the staged files, then typechecks and runs the unit tests,
+# since a change in one file can break another.
+npx lint-staged
+npm run typecheck
+npm test

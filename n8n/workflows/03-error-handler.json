@@ -1,0 +1,104 @@
+{
+  "id": "LendLoopErrors01",
+  "name": "LendLoop: error handler",
+  "nodes": [
+    {
+      "id": "3167cebb-727f-4333-89f5-c5eb4346dec5",
+      "name": "When a LendLoop workflow fails",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "0fa0fc47-6533-4915-9eca-c23cddb3941a",
+      "name": "Summarise and sign",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\n\n// HMAC-SHA256 over \"${timestamp}.${audience}.${body}\", same scheme as convex/lib/hmac.ts.\n// The secret comes from the n8n container environment, never from this workflow.\nfunction sign(audience, body) {\n  const secret = $env.LENDLOOP_HMAC_SECRET;\n  if (!secret) throw new Error('LENDLOOP_HMAC_SECRET is not set in the n8n environment');\n  const timestamp = Math.floor(Date.now() / 1000).toString();\n  const digest = crypto.createHmac('sha256', secret).update(`${timestamp}.${audience}.${body}`).digest('hex');\n  return { timestamp, signature: `sha256=${digest}` };\n}\n\n// Report only metadata about the failure (workflow, node, message), never the item\n// data, so personal details do not leave n8n in error reports.\nconst { execution = {}, workflow = {}, trigger } = $input.first().json;\nconst error = execution.error || (trigger && trigger.error) || {};\nconst report = {\n  executionId: String(execution.id || `trigger-${Date.now()}`),\n  workflowName: workflow.name || 'unknown workflow',\n  nodeName: execution.lastNodeExecuted || (error.node && error.node.name) || null,\n  message: String(error.message || 'Unknown error').slice(0, 300),\n};\nconsole.error('[LendLoop automation failure]', JSON.stringify(report));\nconst body = JSON.stringify(report);\nreturn [{ json: { ...report, body, ...sign('convex.automation-errors', body) } }];"
+      }
+    },
+    {
+      "id": "cc24c68c-bf23-4606-b292-0bba9a06c9c2",
+      "name": "Report failure to Convex",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        480,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.CONVEX_SITE_URL }}/automation/errors",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-LendLoop-Timestamp",
+              "value": "={{ $json.timestamp }}"
+            },
+            {
+              "name": "X-LendLoop-Signature",
+              "value": "={{ $json.signature }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.body }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    }
+  ],
+  "connections": {
+    "When a LendLoop workflow fails": {
+      "main": [
+        [
+          {
+            "node": "Summarise and sign",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Summarise and sign": {
+      "main": [
+        [
+          {
+            "node": "Report failure to Convex",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "active": false,
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "tags": []
+}

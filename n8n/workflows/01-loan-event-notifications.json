@@ -1,0 +1,242 @@
+{
+  "id": "LendLoopEvents01",
+  "name": "LendLoop: loan event notifications",
+  "nodes": [
+    {
+      "id": "023beb85-d057-4d91-9a3f-37d769e0983a",
+      "name": "Loan event webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lendloop-loan-events",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "webhookId": "6b1f4f0e-6a43-4a4e-9f5a-2c1f3c0b7e11"
+    },
+    {
+      "id": "6a2a416c-8916-4385-9a8d-33be0c6bbd97",
+      "name": "Verify HMAC signature",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Verifies the HMAC signature Convex puts on every loan event (convex/lib/hmac.ts)\n// and passes on only the fields the notification needs.\nconst crypto = require('crypto');\nconst AUDIENCE = 'n8n.loan-events';\nconst MAX_SKEW_SECONDS = 300;\n\nconst secret = $env.LENDLOOP_HMAC_SECRET;\nconst headers = $input.first().json.headers || {};\nconst timestamp = headers['x-lendloop-timestamp'] || '';\nconst signature = headers['x-lendloop-signature'] || '';\n\nconst reject = (reason) => [{ json: { valid: false, reason } }];\nif (!secret) throw new Error('LENDLOOP_HMAC_SECRET is not set in the n8n environment');\n\n// Verify the exact bytes Convex signed, not a re-serialised copy of the parsed JSON.\nconst rawBody = (await this.helpers.getBinaryDataBuffer(0, 'data')).toString('utf8');\n\nconst ts = Number(timestamp);\nif (!Number.isInteger(ts) || Math.abs(Date.now() / 1000 - ts) > MAX_SKEW_SECONDS) {\n  return reject('timestamp missing or outside the 5 minute window');\n}\nconst expected = Buffer.from('sha256=' + crypto.createHmac('sha256', secret)\n  .update(`${timestamp}.${AUDIENCE}.${rawBody}`).digest('hex'));\nconst given = Buffer.from(signature);\nif (expected.length !== given.length || !crypto.timingSafeEqual(expected, given)) {\n  return reject('signature mismatch');\n}\n\nconst e = JSON.parse(rawBody);\nreturn [{\n  json: {\n    valid: true,\n    eventId: e.eventId,\n    eventType: e.eventType,\n    recipient: e.recipient,\n    counterpartFirstName: e.counterpartFirstName,\n    toolName: e.toolName,\n    startDate: e.startDate,\n    endDate: e.endDate,\n  },\n}];"
+      }
+    },
+    {
+      "id": "bb2fa61e-b5f7-430b-a65c-44c3646cfee7",
+      "name": "Signature valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        480,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "80336712-1a20-4842-97c5-37938c62daf2",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "b053f0af-5bfe-454b-8c44-21cef0e32614",
+      "name": "Respond 202 Accepted",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        720,
+        0
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\"accepted\": true, \"eventId\": \"{{ $json.eventId }}\"}",
+        "options": {
+          "responseCode": 202
+        }
+      }
+    },
+    {
+      "id": "a377ec38-ac5b-4c17-8d81-70927bd4ac04",
+      "name": "Respond 401 Unauthorized",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        720,
+        200
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\"error\": \"unauthorized\"}",
+        "options": {
+          "responseCode": 401
+        }
+      }
+    },
+    {
+      "id": "2ca90828-d62b-4991-91b6-0107d63cb5d5",
+      "name": "Drop already-processed events",
+      "type": "n8n-nodes-base.removeDuplicates",
+      "typeVersion": 2,
+      "position": [
+        960,
+        0
+      ],
+      "parameters": {
+        "operation": "removeItemsSeenInPreviousExecutions",
+        "dedupeValue": "={{ $json.eventId }}",
+        "options": {
+          "scope": "workflow",
+          "historySize": 10000
+        }
+      }
+    },
+    {
+      "id": "1f813edb-b24c-4330-a33a-883548f4d3aa",
+      "name": "Compose message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Turns a loan event into a short message for the right person.\nconst TEMPLATES = {\n  request_created: (e) => ({\n    subject: `${e.counterpartFirstName} would like to borrow your ${e.toolName}`,\n    text: `Hi ${e.recipient.firstName}, ${e.counterpartFirstName} asked to borrow your ${e.toolName} from ${e.startDate} to ${e.endDate}. Open LendLoop to approve or decline.`,\n  }),\n  request_approved: (e) => ({\n    subject: `Approved: ${e.toolName}`,\n    text: `Hi ${e.recipient.firstName}, ${e.counterpartFirstName} approved your request for the ${e.toolName} (${e.startDate} to ${e.endDate}).`,\n  }),\n  request_declined: (e) => ({\n    subject: `Request declined: ${e.toolName}`,\n    text: `Hi ${e.recipient.firstName}, your request for the ${e.toolName} (${e.startDate} to ${e.endDate}) was declined. Have a look for another one on LendLoop.`,\n  }),\n  request_cancelled: (e) => ({\n    subject: `Request cancelled: ${e.toolName}`,\n    text: `Hi ${e.recipient.firstName}, ${e.counterpartFirstName} cancelled their request for your ${e.toolName}.`,\n  }),\n  loan_returned: (e) => ({\n    subject: `Returned: ${e.toolName}`,\n    text: `Hi ${e.recipient.firstName}, ${e.counterpartFirstName} marked the ${e.toolName} as returned. Thanks for borrowing responsibly!`,\n  }),\n};\n\nreturn $input.all().map(({ json: e }) => {\n  const template = TEMPLATES[e.eventType];\n  if (!template) throw new Error(`Unknown event type: ${e.eventType}`);\n  return { json: { eventId: e.eventId, eventType: e.eventType, to: e.recipient.email, ...template(e) } };\n});"
+      }
+    },
+    {
+      "id": "f0125da1-24f4-41b1-bb72-e7271eb0e764",
+      "name": "Send notification (mock)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1440,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// MOCK sender: logs the notification instead of emailing it.\n// In production, replace this node with an email/SMS node that uses an n8n credential.\nfunction maskEmail(email) {\n  // Keep execution logs free of full addresses: \"sam@example.com\" -> \"s***@example.com\".\n  if (!email) return null;\n  const [user, domain] = email.split('@');\n  return `${user.slice(0, 1)}***@${domain}`;\n}\n\nreturn $input.all().map(({ json: m }) => {\n  const record = {\n    eventId: m.eventId,\n    channel: 'email (mock)',\n    to: maskEmail(m.to),\n    subject: m.subject,\n    text: m.text,\n    status: m.to ? 'logged' : 'skipped: no address on file',\n    at: new Date().toISOString(),\n  };\n  console.log('[LendLoop notification]', JSON.stringify(record));\n  return { json: record };\n});"
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    }
+  ],
+  "connections": {
+    "Loan event webhook": {
+      "main": [
+        [
+          {
+            "node": "Verify HMAC signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify HMAC signature": {
+      "main": [
+        [
+          {
+            "node": "Signature valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Signature valid?": {
+      "main": [
+        [
+          {
+            "node": "Respond 202 Accepted",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 401 Unauthorized",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Respond 202 Accepted": {
+      "main": [
+        [
+          {
+            "node": "Drop already-processed events",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Drop already-processed events": {
+      "main": [
+        [
+          {
+            "node": "Compose message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compose message": {
+      "main": [
+        [
+          {
+            "node": "Send notification (mock)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "callerPolicy": "workflowsFromSameOwner",
+    "errorWorkflow": "LendLoopErrors01"
+  },
+  "active": false,
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "tags": []
+}

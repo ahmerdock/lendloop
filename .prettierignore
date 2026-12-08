@@ -1,0 +1,12 @@
+# Dependencies & lockfiles
+node_modules/
+package-lock.json
+
+# Build output and generated code
+.next/
+next-env.d.ts
+convex/_generated/
+tsconfig.tsbuildinfo
+
+# Exported from n8n: kept byte-for-byte as n8n writes them
+n8n/workflows/
